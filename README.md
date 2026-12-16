@@ -1,4 +1,4 @@
-# ubuntu18-dev
+# ubuntu24-dev
 
 基于 Ubuntu 的开发环境容器镜像定义，通过 GitHub Actions 自动构建并发布到 GitHub Container Registry (GHCR)。
 
