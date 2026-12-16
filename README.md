@@ -11,20 +11,20 @@
 | `base` | Ubuntu 24.04（清华源），预装基础开发工具：`build-essential`、`cmake`、`ninja`、`git`、`python3`、`gcc-arm-none-eabi`、`gcc-arm-linux-gnueabihf` 等 |
 | `luckfox` | 在 `base` 之上安装嵌入式 Linux 交叉编译依赖，并克隆 [luckfox-pico](https://gitee.com/LuckfoxTECH/luckfox-pico) SDK |
 
-## 本地构建
+## 本地构建（Podman）
 
 ```bash
 # 构建 base 阶段
-docker build -f Containerfile --target base -t ubuntu-dev:base .
+podman build -f Containerfile --target base -t ubuntu-dev:base .
 
 # 构建完整 luckfox 阶段（会克隆 SDK，耗时较长）
-docker build -f Containerfile --target luckfox -t ubuntu-dev:luckfox .
+podman build -f Containerfile --target luckfox -t ubuntu-dev:luckfox .
 ```
 
 运行示例：
 
 ```bash
-docker run --rm -it -v "$PWD:/workspace" -w /workspace ubuntu-dev:luckfox bash
+podman run --rm -it -v "$PWD:/workspace" -w /workspace ubuntu-dev:luckfox bash
 ```
 
 ## GitHub CI/CD
@@ -49,10 +49,10 @@ docker run --rm -it -v "$PWD:/workspace" -w /workspace ubuntu-dev:luckfox bash
 拉取示例：
 
 ```bash
-docker pull ghcr.io/<owner>/ubuntu18-dev:luckfox
+podman pull ghcr.io/<owner>/ubuntu18-dev:luckfox
 ```
 
-> 首次发布后如无法匿名拉取，请在仓库的 Packages 设置中调整可见性，或先执行 `docker login ghcr.io`。
+> 首次发布后如无法匿名拉取，请在仓库的 Packages 设置中调整可见性，或先执行 `podman login ghcr.io`。
 
 ## 目录结构
 
