@@ -1,73 +1,137 @@
+# 工作流名称：会显示在 GitHub 仓库的 Actions 页面左侧列表中，
+# 同时也会作为通知邮件/状态检查里的名字。
 name: Container Image
 
+# on 定义触发条件：满足以下任意一个条件时，工作流自动运行。
 on:
+  # 1) 当 main 分支收到 push，且改动的文件包含下面 paths 里列出的路径时触发。
+  #    这样只改 README 之类不会触发代价很大的镜像构建。
   push:
     branches: [main]
     paths:
       - Containerfile
       - .github/workflows/container-image.yml
+
+  # 2) 当有 PR 指向任何分支，且改动涉及这些路径时触发。
+  #    注意：PR 触发只构建、不推送镜像（见下方 push 条件），用于验证能编译通过。
   pull_request:
     paths:
       - Containerfile
       - .github/workflows/container-image.yml
+
+  # 3) 手动触发：在 Actions 页面点击 Run workflow 按钮。
+  #    workflow_dispatch 表示允许手动运行，不需要任何额外参数。
   workflow_dispatch:
 
+# env 定义整个工作流可用的环境变量，可在后续步骤中用 ${{ env.XXX }} 引用。
 env:
+  # github.repository 是内置变量，值为 "owner/repo"，
+  # 例如 drlvmc/ubuntu24-dev。
   IMAGE_NAME: ${{ github.repository }}
 
+# concurrency 用来控制并发：同一个 group 里同时只允许一个工作流实例运行。
 concurrency:
+  # 按“工作流名 + 分支/引用”分组，同一分支上的多次触发会互相影响。
   group: ${{ github.workflow }}-${{ github.ref }}
+  # 如果是 PR 触发，则取消同一分支上正在运行的旧任务，避免浪费；
+  # 如果是 main 分支 push，则不取消（cancel-in-progress 为 false），
+  # 保证每次提交的镜像都能完整构建。
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# jobs 定义要执行的任务，可以有多个任务并行/串行。
 jobs:
+  # 任务 ID，叫 build；后面可引用 needs: build。
   build:
+    # 运行环境：GitHub 免费提供的 Ubuntu 最新版虚拟机。
     runs-on: ubuntu-latest
+    # 单个任务最长允许运行 240 分钟，超时会被强制取消（luckfox 构建较慢所以放宽）。
     timeout-minutes: 240
+    # permissions 声明 GITHUB_TOKEN 的权限，遵循最小权限原则；
+    # 未列出的权限全部为 none。
     permissions:
+      # 读取仓库代码，checkout 需要。
       contents: read
+      # 写入 GitHub Packages（GHCR），登录并推送镜像需要。
       packages: write
 
+    # strategy 定义矩阵构建：同一份步骤按不同参数组合重复执行。
     strategy:
+      # fail-fast: false 表示某个矩阵任务失败时，不取消其他矩阵任务，
+      # 这样可以一次看到所有阶段的构建结果。
       fail-fast: false
+      # matrix 定义变量组合；下面 steps 中通过 ${{ matrix.target }} 使用。
+      # 这里会并行构建 base 和 luckfox 两个目标阶段。
       matrix:
         target: [base, luckfox]
 
+    # steps 是任务内按顺序执行的步骤列表。
     steps:
+      # 第 1 步：把仓库代码克隆到 runner 里，后续步骤才能访问 Containerfile。
       - name: Checkout
         uses: actions/checkout@v4
 
+      # 第 2 步：安装并配置 Docker Buildx（增强版 build 插件），
+      # 后面才能用 type=gha 这种缓存后端。
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
+      # 第 3 步：登录 GHCR。
+      # if 条件表示：只有非 PR 事件才执行登录（PR 不会推送镜像，无需登录）。
       - name: Log in to GitHub Container Registry
         if: github.event_name != 'pull_request'
         uses: docker/login-action@v3
         with:
+          # 目标仓库地址：GitHub Container Registry。
           registry: ghcr.io
+          # 触发工作流的 GitHub 用户名。
           username: ${{ github.actor }}
+          # GitHub 自动注入的临时令牌，无需自己配置 Secret。
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # 第 4 步：根据 Git 信息自动生成镜像标签和 OCI 标签（labels）。
+      # id 让后面的步骤可以通过 steps.meta.outputs.xxx 读取它的输出。
       - name: Extract image metadata
         id: meta
         uses: docker/metadata-action@v5
         with:
+          # 镜像名（不含标签），最终会生成 ghcr.io/drlvmc/ubuntu24-dev:xxx。
           images: ghcr.io/${{ env.IMAGE_NAME }}
+          # flavor 微调标签行为：latest=false 表示不自动生成 latest 标签，
+          # 避免 base/luckfox 两个镜像覆盖同一个 latest。
+          # 注意：| 后面的内容是原样字符串，不能在里面写 # 注释，
+          # 否则 # 会被当成字符串内容传给 action。
           flavor: |
             latest=false
+          # tags 定义标签生成规则，可以写多条（同样不能在里面写注释）：
+          # - 分支触发时生成 <分支名>-<target>，例如 main-base
+          # - PR 触发时生成 pr-<编号>-<target>，例如 pr-3-luckfox
+          # - 每次提交生成 sha-<短commit>-<target>，可精确追溯到某次提交
+          # - 默认分支上额外生成固定标签：base 或 luckfox
           tags: |
             type=ref,event=branch,suffix=-${{ matrix.target }}
             type=ref,event=pr,suffix=-${{ matrix.target }}
             type=sha,prefix=sha-,suffix=-${{ matrix.target }}
             type=raw,value=${{ matrix.target }},enable={{is_default_branch}}
 
+      # 第 5 步：真正构建镜像，并在需要时推送到 GHCR。
       - name: Build and push
         uses: docker/build-push-action@v6
         with:
+          # 构建上下文目录（Dockerfile 里的 COPY 等相对这个目录）。
           context: .
+          # 指定 Dockerfile 路径。
           file: ./Containerfile
+          # 指定多阶段构建的目标阶段，取自矩阵变量。
           target: ${{ matrix.target }}
+          # 只有非 PR 事件才推送镜像；PR 只验证能构建成功。
           push: ${{ github.event_name != 'pull_request' }}
+          # 使用上一步生成的标签列表。
           tags: ${{ steps.meta.outputs.tags }}
+          # 使用上一步生成的 OCI 元数据标签。
           labels: ${{ steps.meta.outputs.labels }}
+          # 从 GitHub Actions 缓存读取构建缓存；scope 按 target 隔离，
+          # 避免 base 和 luckfox 两个镜像的缓存互相混淆。
           cache-from: type=gha,scope=${{ matrix.target }}
+          # 构建结束后把缓存写回 GitHub Actions 缓存，加速下次构建。
+          # mode=max 表示缓存所有中间层（不只是最终镜像层）。
           cache-to: type=gha,mode=max,scope=${{ matrix.target }}
